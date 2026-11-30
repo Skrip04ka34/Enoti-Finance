@@ -283,7 +283,7 @@ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','De
 const MONL=['January','February','March','April','May','June','July','August','September','October','November','December'];
 function fmt(n,dp=0){if(n==null||isNaN(n))return '–';const v=Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:dp,maximumFractionDigits:dp});return (n<-1e-9&&v!=='0'?'−':'')+v}
 function sgn(n){return (n>0?'+':'')+fmt(n)}
-function pct(x){return x==null||!isFinite(x)?'–':Math.round(x*100)+'%'}
+function pct(x){if(x==null||!isFinite(x))return '–';if(x>0&&x<0.005)return '<1%';return Math.round(x*100)+'%'}
 function ymd(y,m,d){while(m>12){m-=12;y++}while(m<1){m+=12;y--}return `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`}
 function pd(s){const [y,m,d]=s.split('-').map(Number);return {y,m,d}}
 function addMonths(s,n){const {y,m}=pd(s);return ymd(y,m+n,1)}
@@ -354,29 +354,33 @@ const pfmt=v=>(v*100).toLocaleString('en-US',{maximumFractionDigits:1})+'%';
 const valuePlugin={id:'vals',afterDatasetsDraw(ch){
   if(!UI.labels)return;const ctx=ch.ctx,A=ch.chartArea;ctx.save();ctx.font='700 10px Manrope, system-ui, sans-serif';
   const stacked=!!ch.options.scales?.x?.stacked,horiz=ch.options.indexAxis==='y';
-  const placed=[],H=14,bg=css('--surface'),ink=css('--ink');
+  const placed=[],H=14,VH=10,bg=css('--surface'),ink=css('--ink'),WHITE='#fff';
   const hit=b=>placed.some(p=>b.x<p.x+p.w&&b.x+b.w>p.x&&b.y<p.y+p.h&&b.y+b.h>p.y);
-  // Try each candidate centre in turn; draw at the first spot that is inside the chart and clear of every label already drawn
-  const place=(txt,cands,color,pill)=>{const w=ctx.measureText(txt).width+8;
-    for(const [cx,cy] of cands){const b={x:cx-w/2,y:cy-H/2,w,h:H};
-      if(b.x<A.left-4||b.x+b.w>A.right+4||b.y<A.top-16||b.y+b.h>A.bottom+2||hit(b))continue;
-      placed.push(b);
-      if(pill){ctx.fillStyle=bg;ctx.globalAlpha=.88;ctx.beginPath();ctx.roundRect?ctx.roundRect(b.x,b.y,b.w,b.h,4):ctx.rect(b.x,b.y,b.w,b.h);ctx.fill();ctx.globalAlpha=1}
-      ctx.fillStyle=color;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(txt,cx,cy+.5);return true}
+  const fits=b=>!(b.x<A.left-4||b.x+b.w>A.right+4||b.y<A.top-16||b.y+b.h>A.bottom+2||hit(b));
+  // Candidates are [centreX, centreY, vertical?, colour?]. The first spot that is inside the chart and clear of other labels wins.
+  const place=(txt,cands,color,pill)=>{const w=ctx.measureText(txt).width+6;
+    for(const [cx,cy,vert,col] of cands){const b=vert?{x:cx-VH/2,y:cy-w/2,w:VH,h:w}:{x:cx-(w+2)/2,y:cy-H/2,w:w+2,h:H};
+      if(!fits(b))continue;placed.push(b);
+      if(pill&&!vert){ctx.fillStyle=bg;ctx.globalAlpha=.88;ctx.beginPath();ctx.roundRect?ctx.roundRect(b.x,b.y,b.w,b.h,4):ctx.rect(b.x,b.y,b.w,b.h);ctx.fill();ctx.globalAlpha=1}
+      ctx.save();ctx.translate(cx,cy);if(vert)ctx.rotate(-Math.PI/2);ctx.fillStyle=col||color;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(txt,0,.5);ctx.restore();return true}
     return false};
   const order=ch.data.datasets.map((ds,i)=>i).sort((a,b)=>(ch.getDatasetMeta(a).type==='line')-(ch.getDatasetMeta(b).type==='line'));
   order.forEach(i=>{const ds=ch.data.datasets[i],meta=ch.getDatasetMeta(i);if(meta.hidden||ds.noLabels)return;
     meta.data.forEach((el,j)=>{const v=ds.data[j];if(v==null||v===0||isNaN(v))return;
-      if(meta.type==='doughnut'){const tot=ds.data.reduce((a,b)=>a+(+b||0),0);if(!tot||v/tot<0.05)return;const p=el.tooltipPosition();ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(Math.round(v/tot*100)+'%',p.x,p.y);return}
-      const txt=ds.isPct?pfmt(v):kfmt(v);const w=ctx.measureText(txt).width;
-      if(horiz){const cx=el.x+(v<0?-1:1)*(w/2+8);place(txt,[[cx,el.y]],ink,false);return}
+      if(meta.type==='doughnut'){const tot=ds.data.reduce((a,b)=>a+(+b||0),0);if(!tot||v/tot<0.05)return;const p=el.tooltipPosition();ctx.fillStyle=WHITE;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(Math.round(v/tot*100)+'%',p.x,p.y);return}
+      const txt=ds.isPct?pfmt(v):kfmt(v);const w=ctx.measureText(txt).width+6;
+      if(horiz){place(txt,[[el.x+(v<0?-1:1)*(w/2+6),el.y]],ink,false);return}
       if(meta.type==='bar'){
-        if(stacked){const h=Math.abs(el.base-el.y);if(h<14||w>el.width+2)return;ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(txt,el.x,(el.y+el.base)/2);placed.push({x:el.x-w/2,y:(el.y+el.base)/2-7,w,h:14});return}
-        if(el.width&&w>el.width*2.2)return;
-        place(txt,[[el.x,el.y-9],[el.x,el.y-23]],ink,false);return}
-      // line point: above, below, then further out; labels take the series colour
-      const col=ds.borderColor||ink;
-      place(txt,[[el.x,el.y-11],[el.x,el.y+12],[el.x,el.y-25],[el.x,el.y+26]],typeof col==='string'?col:ink,true);
+        const bw=el.width||0,top=Math.min(el.y,el.base),bot=Math.max(el.y,el.base),h=bot-top,up=v>=0;
+        if(stacked){const c=[];if(w<=bw+2&&h>=H)c.push([el.x,(top+bot)/2,false,WHITE]);if(h>=w+4&&bw>=VH)c.push([el.x,(top+bot)/2,true,WHITE]);place(txt,c,WHITE,false);return}
+        // wide bars: number above; narrow bars (phones): number turned sideways above the bar, or inside it if there's no room
+        const c=[];if(w<=bw*1.8)c.push([el.x,up?top-9:bot+9]);
+        c.push([el.x,up?top-w/2-3:bot+w/2+3,true]);
+        if(h>=w+8)c.push([el.x,up?top+w/2+4:bot-w/2-4,true,WHITE]);
+        place(txt,c,ink,false);return}
+      // line point: above, below, then further out, in the series colour
+      const col=typeof ds.borderColor==='string'?ds.borderColor:ink;
+      place(txt,[[el.x,el.y-11],[el.x,el.y+12],[el.x,el.y-25],[el.x,el.y+26]],col,true);
     })});
   ctx.restore()}};
 let chartReady=false;
